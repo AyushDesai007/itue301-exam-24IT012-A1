@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { API_URL, authHeaders } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const ALLOWED_TIME_SLOTS = [
   '09:00',
@@ -11,19 +14,56 @@ const ALLOWED_TIME_SLOTS = [
   '12:30',
 ];
 
-const SAMPLE_DOCTORS = [
-  { _id: 'doc1', name: 'Dr. A. Mehta', specialization: 'Cardiology', consultationFee: 500, isAvailable: true },
-  { _id: 'doc2', name: 'Dr. R. Shah', specialization: 'Dermatology', consultationFee: 400, isAvailable: true },
-  { _id: 'doc3', name: 'Dr. N. Patel', specialization: 'Orthopedics', consultationFee: 600, isAvailable: false },
-];
-
 export default function BookAppointmentPage() {
-  const [doctors] = useState(SAMPLE_DOCTORS);
-  const [doctorId, setDoctorId] = useState(SAMPLE_DOCTORS[0]._id);
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const [doctors, setDoctors] = useState([]);
+  const [doctorsLoading, setDoctorsLoading] = useState(true);
+  const [doctorId, setDoctorId] = useState('');
   const [date, setDate] = useState('');
   const [timeSlot, setTimeSlot] = useState(ALLOWED_TIME_SLOTS[0]);
   const [visitType, setVisitType] = useState('in-person');
-  const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [bookedInfo, setBookedInfo] = useState(null);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function fetchDoctors() {
+      setDoctorsLoading(true);
+      setError('');
+      try {
+        const res = await fetch(`${API_URL}/doctors`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.message || 'Failed to load doctors.');
+        }
+        const list = data.doctors || data;
+        if (!ignore) {
+          setDoctors(list);
+          const firstAvailable = list.find((d) => d.isAvailable);
+          if (firstAvailable) {
+            setDoctorId(firstAvailable._id);
+          }
+        }
+      } catch (err) {
+        if (!ignore) {
+          setError(err.message || 'Unable to load doctors list.');
+        }
+      } finally {
+        if (!ignore) {
+          setDoctorsLoading(false);
+        }
+      }
+    }
+
+    fetchDoctors();
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   const selectedDoctor = doctors.find((doc) => doc._id === doctorId);
   const payableFee = selectedDoctor
@@ -32,24 +72,60 @@ export default function BookAppointmentPage() {
       : selectedDoctor.consultationFee
     : null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedDoctor || !date) {
-      setMessage('Please select a doctor and date.');
-      return;
+    setError('');
+    setBookedInfo(null);
+    setSubmitting(true);
+
+    try {
+      const res = await fetch(`${API_URL}/appointments`, {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: JSON.stringify({ doctorId, date, timeSlot, visitType }),
+      });
+
+      if (res.status === 401) {
+        logout();
+        navigate('/');
+        return;
+      }
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.message || 'Could not book appointment.');
+        return;
+      }
+
+      const created = data.appointment || data;
+      setBookedInfo(created);
+    } catch {
+      setError('Network error while booking appointment. Please try again.');
+    } finally {
+      setSubmitting(false);
     }
-    setMessage(
-      `Ready to book ${selectedDoctor.name} on ${date} at ${timeSlot} (${visitType}) — Fee ₹${payableFee}`
-    );
   };
 
   return (
     <section className="card card-narrow">
       <h1>Book Appointment</h1>
 
-      {message && (
+      {doctorsLoading && (
+        <div className="alert" role="status">
+          Loading doctors…
+        </div>
+      )}
+
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {bookedInfo && (
         <div className="alert alert-success" role="status">
-          {message}
+          Appointment confirmed! Your appointment number is{' '}
+          <strong>{bookedInfo.appointmentNo}</strong> (Fee: ₹{bookedInfo.fee}).
         </div>
       )}
 
@@ -62,6 +138,7 @@ export default function BookAppointmentPage() {
             className="form-control"
             value={doctorId}
             onChange={(e) => setDoctorId(e.target.value)}
+            disabled={doctorsLoading}
             required
           >
             <option value="">Select a doctor</option>
@@ -135,8 +212,13 @@ export default function BookAppointmentPage() {
           Payable fee: ₹{payableFee !== null ? payableFee : '___'}
         </div>
 
-        <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-          Confirm Booking
+        <button
+          type="submit"
+          className="btn btn-primary"
+          style={{ width: '100%' }}
+          disabled={submitting || doctorsLoading}
+        >
+          {submitting ? 'Booking…' : 'Confirm Booking'}
         </button>
       </form>
     </section>
