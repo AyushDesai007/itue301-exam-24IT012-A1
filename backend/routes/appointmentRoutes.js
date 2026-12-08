@@ -88,6 +88,23 @@ router.post(
   }
 );
 
+// GET /api/v1/appointments — Doctor only (list clinic appointments)
+router.get('/', authGuard, authorize('doctor'), async (req, res, next) => {
+  try {
+    const appointments = await Appointment.find()
+      .sort({ date: -1, createdAt: -1 })
+      .populate('doctorId', 'name specialization')
+      .populate('patientId', 'name phone email');
+
+    return res.status(200).json({
+      success: true,
+      appointments,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // GET /api/v1/appointments/my — Patient only
 router.get('/my', authGuard, authorize('patient'), async (req, res, next) => {
   try {
@@ -175,6 +192,7 @@ router.patch(
       appointment.status = nextStatus;
       await appointment.save();
       await appointment.populate('doctorId', 'name specialization');
+      await appointment.populate('patientId', 'name phone email');
 
       return res.status(200).json({
         success: true,
